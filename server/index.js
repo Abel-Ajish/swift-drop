@@ -3,8 +3,8 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 
-const PORT = 3001;
-const CORS_ORIGINS = ['http://localhost:3000', 'https://swift-drop.vercel.app'];
+const PORT = process.env.PORT || 3001;
+const CORS_ORIGINS = ['http://localhost:3000', 'https://swift-drop.vercel.app', 'https://swift-drop-kohl.vercel.app'];
 const CORS_ORIGIN = CORS_ORIGINS;
 const MAX_USERS_PER_ROOM = 20;
 const ROOM_EXPIRY_MS = 24 * 60 * 60 * 1000;
