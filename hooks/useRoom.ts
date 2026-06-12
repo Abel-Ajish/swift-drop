@@ -43,8 +43,10 @@ export function useRoom() {
     });
 
     const unsubRoomState = socketClient.on<{ roomId: string; users: Array<{ id: string; username: string }> }>('room-state', (data) => {
-      console.log('[SwiftDrop] Room state received:', data);
       const mySocketId = socketClient.getSocketId();
+      if (mySocketId) {
+        useAppStore.getState().setMyPeerId(mySocketId);
+      }
       const device = detectDevice();
 
       const peerList: Peer[] = data.users.map((u) => ({

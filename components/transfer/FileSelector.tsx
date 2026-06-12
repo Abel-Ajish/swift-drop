@@ -40,6 +40,9 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
   const [sent, setSent] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const peers = useAppStore((s) => s.peers);
+  const myId = useAppStore((s) => s.myPeerId) || socketClient.getSocketId() || '';
+
+  const otherPeers = peers.filter((p) => p.id !== myId);
 
   const addFiles = useCallback((newFiles: FileList | File[]) => {
     const newItems = Array.from(newFiles)
@@ -68,9 +71,8 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
     let filesSent = 0;
 
     for (const { file, id: fileId } of files) {
-      const chunkSize = 512 * 1024;
+      const chunkSize = 256 * 1024;
       const totalChunks = Math.ceil(file.size / chunkSize);
-      let chunksSent = 0;
 
       for (let i = 0; i < totalChunks; i++) {
         const start = i * chunkSize;
@@ -84,29 +86,15 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
         });
 
         socketClient.sendFileData(
-          selectedPeer,
-          fileId,
-          i,
-          dataUrl,
-          totalChunks,
-          file.name,
-          file.size,
-          file.type
+          selectedPeer, fileId, i, dataUrl, totalChunks,
+          file.name, file.size, file.type
         );
 
-        chunksSent++;
-        const fileProgress = (chunksSent / totalChunks) * 100;
-        const overallProgress = ((filesSent + chunksSent / totalChunks) / totalFiles) * 100;
-        setSendProgress(overallProgress);
+        setSendProgress(((filesSent + (i + 1) / totalChunks) / totalFiles) * 100);
       }
 
       socketClient.sendFileComplete(
-        selectedPeer,
-        fileId,
-        file.name,
-        file.size,
-        file.type,
-        totalChunks
+        selectedPeer, fileId, file.name, file.size, file.type, totalChunks
       );
 
       filesSent++;
@@ -167,9 +155,7 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
             <List dense>
               {files.map((item) => (
                 <ListItem key={item.id}>
-                  <ListItemIcon>
-                    <FileIcon mimeType={item.file.type} size={32} />
-                  </ListItemIcon>
+                  <ListItemIcon><FileIcon mimeType={item.file.type} size={32} /></ListItemIcon>
                   <ListItemText primary={item.file.name} secondary={formatFileSize(item.file.size)} />
                   <ListItemSecondaryAction>
                     <IconButton size="small" onClick={() => removeFile(item.id)} disabled={sending}>
@@ -182,43 +168,43 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
           </Box>
         )}
 
-        {peers.length > 0 && files.length > 0 && !sending && (
+        {files.length > 0 && !sending && (
           <Box sx={{ mt: 3 }}>
             <Typography variant="body2" fontWeight={600} sx={{ mb: 1.5 }}>Send to:</Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-              {peers.map((peer) => (
-                <Box
-                  key={peer.id}
-                  onClick={() => setSelectedPeer(peer.id)}
-                  sx={{
-                    display: 'flex', alignItems: 'center', gap: 1.5, p: 1.5, borderRadius: 2,
-                    border: '2px solid',
-                    borderColor: selectedPeer === peer.id ? 'primary.main' : 'divider',
-                    bgcolor: selectedPeer === peer.id ? 'action.hover' : 'transparent',
-                    cursor: 'pointer', transition: 'all 0.2s',
-                    '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
-                  }}
-                >
-                  <Avatar sx={{ width: 36, height: 36, bgcolor: 'primary.main', fontSize: 14 }}>
-                    {peer.deviceInfo.name.charAt(0).toUpperCase()}
-                  </Avatar>
-                  <Box sx={{ flex: 1 }}>
-                    <Typography variant="body2" fontWeight={600}>{peer.deviceInfo.name}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {peer.deviceInfo.os} · {peer.deviceInfo.browser}
-                    </Typography>
+            {otherPeers.length > 0 ? (
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                {otherPeers.map((peer) => (
+                  <Box
+                    key={peer.id}
+                    onClick={() => setSelectedPeer(peer.id)}
+                    sx={{
+                      display: 'flex', alignItems: 'center', gap: 1.5, p: 1.5, borderRadius: 2,
+                      border: '2px solid',
+                      borderColor: selectedPeer === peer.id ? 'primary.main' : 'divider',
+                      bgcolor: selectedPeer === peer.id ? 'action.hover' : 'transparent',
+                      cursor: 'pointer', transition: 'all 0.2s',
+                      '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
+                    }}
+                  >
+                    <Avatar sx={{ width: 36, height: 36, bgcolor: 'primary.main', fontSize: 14 }}>
+                      {peer.deviceInfo.name.charAt(0).toUpperCase()}
+                    </Avatar>
+                    <Box sx={{ flex: 1 }}>
+                      <Typography variant="body2" fontWeight={600}>{peer.deviceInfo.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {peer.deviceInfo.os} · {peer.deviceInfo.browser}
+                      </Typography>
+                    </Box>
+                    {selectedPeer === peer.id && <CheckCircle color="primary" />}
                   </Box>
-                  {selectedPeer === peer.id && <CheckCircle color="primary" />}
-                </Box>
-              ))}
-            </Box>
+                ))}
+              </Box>
+            ) : (
+              <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 2 }}>
+                No other peers in this room. Share the room link for others to join.
+              </Typography>
+            )}
           </Box>
-        )}
-
-        {peers.length === 0 && files.length > 0 && (
-          <Typography variant="caption" color="text.secondary" sx={{ mt: 2, display: 'block', textAlign: 'center' }}>
-            No peers connected. Share the room link with others.
-          </Typography>
         )}
 
         {sending && (
