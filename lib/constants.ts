@@ -1,4 +1,4 @@
-export const SOCKET_URL = 'http://localhost:3001';
+export const SOCKET_URL = 'https://swift-drop-oj2x.onrender.com';
 
 export const STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
