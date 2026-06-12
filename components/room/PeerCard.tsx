@@ -1,8 +1,7 @@
 'use client';
 
-import { Box, Typography, Chip, IconButton, Tooltip } from '@mui/material';
-import { Send, Wifi, WifiOff, Star } from '@mui/icons-material';
-import { motion } from 'framer-motion';
+import { Box, Typography, Chip } from '@mui/material';
+import { Wifi, WifiOff, Star } from '@mui/icons-material';
 import GlassCard from '@/components/ui/GlassCard';
 import DeviceIcon from '@/components/ui/DeviceIcon';
 import type { Peer } from '@/types';
@@ -49,13 +48,6 @@ export default function PeerCard({ peer, isMe }: PeerCardProps) {
             </Typography>
           </Box>
         </Box>
-        {!isMe && peer.isConnected && (
-          <Tooltip title="Send files">
-            <IconButton color="primary" size="small">
-              <Send />
-            </IconButton>
-          </Tooltip>
-        )}
       </Box>
     </GlassCard>
   );

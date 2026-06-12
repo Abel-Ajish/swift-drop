@@ -94,7 +94,7 @@ export default function RoomView({ roomId, onLeave }: RoomViewProps) {
         ))}
       </Tabs>
 
-      <Box sx={{ flex: 1, overflow: 'auto' }}>
+      <Box sx={{ flex: 1, overflow: tab === 4 ? 'hidden' : 'auto', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <AnimatePresence mode="wait">
           <motion.div
             key={tab}
@@ -102,7 +102,7 @@ export default function RoomView({ roomId, onLeave }: RoomViewProps) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.2 }}
-            style={{ height: '100%' }}
+            style={{ height: tab === 4 ? '100%' : 'auto', flex: tab === 4 ? 1 : undefined }}
           >
             {tab === 0 && <FileSelector roomId={roomId} />}
             {tab === 1 && <PeerGrid />}

@@ -270,6 +270,26 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('file-data', ({ targetId, fileId, chunkIndex, data, totalChunks, fileName, fileSize, fileType }) => {
+    if (!getRateLimiter(socket.id)) return;
+    if (!validateUserId(targetId)) return;
+    if (typeof fileId !== 'string') return;
+    const targetSocket = io.sockets.sockets.get(targetId);
+    if (targetSocket) {
+      targetSocket.emit('file-data', { fromId: socket.id, fileId, chunkIndex, data, totalChunks, fileName, fileSize, fileType });
+    }
+  });
+
+  socket.on('file-complete', ({ targetId, fileId, fileName, fileSize, fileType, totalChunks }) => {
+    if (!getRateLimiter(socket.id)) return;
+    if (!validateUserId(targetId)) return;
+    if (typeof fileId !== 'string') return;
+    const targetSocket = io.sockets.sockets.get(targetId);
+    if (targetSocket) {
+      targetSocket.emit('file-complete', { fromId: socket.id, fileId, fileName, fileSize, fileType, totalChunks });
+    }
+  });
+
   socket.on('discover-devices', ({ roomId }) => {
     if (!getRateLimiter(socket.id)) return socket.emit('error', { message: 'Rate limit exceeded' });
     if (!validateRoomId(roomId)) return socket.emit('error', { message: 'Invalid room ID' });

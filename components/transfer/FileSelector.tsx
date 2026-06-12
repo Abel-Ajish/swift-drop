@@ -12,90 +12,113 @@ import {
   ListItemText,
   ListItemSecondaryAction,
   Avatar,
+  LinearProgress,
 } from '@mui/material';
-import { CloudUpload, Close, Send, CheckCircle } from '@mui/icons-material';
+import { CloudUpload, Close, Send, CheckCircle, Download } from '@mui/icons-material';
 import FileIcon from '@/components/ui/FileIcon';
 import { useAppStore } from '@/store/useAppStore';
+import { socketClient } from '@/lib/socket';
 import { formatFileSize, generateId } from '@/lib/utils';
-import { MAX_FILE_SIZE, CHUNK_SIZE_DEFAULT } from '@/lib/constants';
+import { MAX_FILE_SIZE } from '@/lib/constants';
 import GlassCard from '@/components/ui/GlassCard';
 
 interface FileSelectorProps {
   roomId: string;
 }
 
+interface PendingFile {
+  file: File;
+  id: string;
+}
+
 export default function FileSelector({ roomId }: FileSelectorProps) {
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<PendingFile[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [selectedPeer, setSelectedPeer] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [sendProgress, setSendProgress] = useState(0);
   const [sent, setSent] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const peers = useAppStore((s) => s.peers);
-  const username = useAppStore((s) => s.username);
 
   const addFiles = useCallback((newFiles: FileList | File[]) => {
-    const fileArray = Array.from(newFiles).filter((f) => f.size <= MAX_FILE_SIZE);
-    setFiles((prev) => [...prev, ...fileArray]);
+    const newItems = Array.from(newFiles)
+      .filter((f) => f.size <= MAX_FILE_SIZE)
+      .map((f) => ({ file: f, id: generateId() }));
+    setFiles((prev) => [...prev, ...newItems]);
     setSent(false);
   }, []);
 
-  const removeFile = useCallback((index: number) => {
-    setFiles((prev) => prev.filter((_, i) => i !== index));
+  const removeFile = useCallback((id: string) => {
+    setFiles((prev) => prev.filter((f) => f.id !== id));
   }, []);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
-    if (e.dataTransfer.files.length > 0) {
-      addFiles(e.dataTransfer.files);
-    }
+    if (e.dataTransfer.files.length > 0) addFiles(e.dataTransfer.files);
   }, [addFiles]);
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(true);
-  }, []);
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(false);
-  }, []);
 
   const handleSendFiles = async () => {
     if (files.length === 0 || !selectedPeer) return;
     setSending(true);
+    setSendProgress(0);
 
-    const targetPeer = peers.find((p) => p.id === selectedPeer);
-    if (!targetPeer) {
-      setSending(false);
-      return;
-    }
+    const totalFiles = files.length;
+    let filesSent = 0;
 
-    for (const file of files) {
-      const fileId = generateId();
-      const chunkSize = CHUNK_SIZE_DEFAULT;
+    for (const { file, id: fileId } of files) {
+      const chunkSize = 512 * 1024;
       const totalChunks = Math.ceil(file.size / chunkSize);
+      let chunksSent = 0;
 
-      window.dispatchEvent(new CustomEvent('file-transfer:start', {
-        detail: {
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * chunkSize;
+        const end = Math.min(start + chunkSize, file.size);
+        const chunk = file.slice(start, end);
+
+        const reader = new FileReader();
+        const dataUrl = await new Promise<string>((resolve) => {
+          reader.onload = () => resolve(reader.result as string);
+          reader.readAsDataURL(chunk);
+        });
+
+        socketClient.sendFileData(
+          selectedPeer,
           fileId,
-          fileName: file.name,
-          fileSize: file.size,
-          fileType: file.type,
-          targetPeerId: selectedPeer,
-          file,
-          chunkSize,
+          i,
+          dataUrl,
           totalChunks,
-        },
-      }));
+          file.name,
+          file.size,
+          file.type
+        );
+
+        chunksSent++;
+        const fileProgress = (chunksSent / totalChunks) * 100;
+        const overallProgress = ((filesSent + chunksSent / totalChunks) / totalFiles) * 100;
+        setSendProgress(overallProgress);
+      }
+
+      socketClient.sendFileComplete(
+        selectedPeer,
+        fileId,
+        file.name,
+        file.size,
+        file.type,
+        totalChunks
+      );
+
+      filesSent++;
     }
 
+    setSendProgress(100);
     setTimeout(() => {
       setSending(false);
       setSent(true);
       setFiles([]);
       setSelectedPeer(null);
+      setSendProgress(0);
       setTimeout(() => setSent(false), 3000);
     }, 500);
   };
@@ -113,24 +136,18 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
           type="file"
           multiple
           style={{ display: 'none' }}
-          onChange={(e) => {
-            if (e.target.files) addFiles(e.target.files);
-            e.target.value = '';
-          }}
+          onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }}
         />
 
         <Box
           onDrop={handleDrop}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
+          onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+          onDragLeave={(e) => { e.preventDefault(); setIsDragOver(false); }}
           onClick={() => inputRef.current?.click()}
           sx={{
             border: '2px dashed',
             borderColor: isDragOver ? 'primary.main' : 'divider',
-            borderRadius: 2,
-            p: 4,
-            textAlign: 'center',
-            cursor: 'pointer',
+            borderRadius: 2, p: 4, textAlign: 'center', cursor: 'pointer',
             bgcolor: isDragOver ? 'action.hover' : 'transparent',
             transition: 'all 0.2s',
             '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
@@ -148,14 +165,14 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
         {files.length > 0 && (
           <Box sx={{ mt: 2 }}>
             <List dense>
-              {files.map((file, index) => (
-                <ListItem key={index}>
+              {files.map((item) => (
+                <ListItem key={item.id}>
                   <ListItemIcon>
-                    <FileIcon mimeType={file.type} size={32} />
+                    <FileIcon mimeType={item.file.type} size={32} />
                   </ListItemIcon>
-                  <ListItemText primary={file.name} secondary={formatFileSize(file.size)} />
+                  <ListItemText primary={item.file.name} secondary={formatFileSize(item.file.size)} />
                   <ListItemSecondaryAction>
-                    <IconButton size="small" onClick={() => removeFile(index)}>
+                    <IconButton size="small" onClick={() => removeFile(item.id)} disabled={sending}>
                       <Close fontSize="small" />
                     </IconButton>
                   </ListItemSecondaryAction>
@@ -165,27 +182,20 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
           </Box>
         )}
 
-        {peers.length > 0 && files.length > 0 && (
+        {peers.length > 0 && files.length > 0 && !sending && (
           <Box sx={{ mt: 3 }}>
-            <Typography variant="body2" fontWeight={600} sx={{ mb: 1.5 }}>
-              Send to:
-            </Typography>
+            <Typography variant="body2" fontWeight={600} sx={{ mb: 1.5 }}>Send to:</Typography>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               {peers.map((peer) => (
                 <Box
                   key={peer.id}
                   onClick={() => setSelectedPeer(peer.id)}
                   sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 1.5,
-                    p: 1.5,
-                    borderRadius: 2,
+                    display: 'flex', alignItems: 'center', gap: 1.5, p: 1.5, borderRadius: 2,
                     border: '2px solid',
                     borderColor: selectedPeer === peer.id ? 'primary.main' : 'divider',
                     bgcolor: selectedPeer === peer.id ? 'action.hover' : 'transparent',
-                    cursor: 'pointer',
-                    transition: 'all 0.2s',
+                    cursor: 'pointer', transition: 'all 0.2s',
                     '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
                   }}
                 >
@@ -211,10 +221,18 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
           </Typography>
         )}
 
+        {sending && (
+          <Box sx={{ mt: 2 }}>
+            <LinearProgress variant="determinate" value={sendProgress} sx={{ borderRadius: 2, height: 8 }} />
+            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block', textAlign: 'center' }}>
+              Sending... {Math.round(sendProgress)}%
+            </Typography>
+          </Box>
+        )}
+
         {files.length > 0 && (
           <Button
-            variant="contained"
-            fullWidth
+            variant="contained" fullWidth
             startIcon={sent ? <CheckCircle /> : <Send />}
             onClick={handleSendFiles}
             disabled={sending || !selectedPeer}

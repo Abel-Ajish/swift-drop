@@ -221,6 +221,14 @@ class SocketClient {
     this.emit('transfer-cancel', { targetId, fileId });
   }
 
+  sendFileData(targetId: string, fileId: string, chunkIndex: number, data: string, totalChunks: number, fileName: string, fileSize: number, fileType: string): void {
+    this.emit('file-data', { targetId, fileId, chunkIndex, data, totalChunks, fileName, fileSize, fileType });
+  }
+
+  sendFileComplete(targetId: string, fileId: string, fileName: string, fileSize: number, fileType: string, totalChunks: number): void {
+    this.emit('file-complete', { targetId, fileId, fileName, fileSize, fileType, totalChunks });
+  }
+
   discoverDevices(roomId: string): void {
     this.emit('discover-devices', { roomId });
   }

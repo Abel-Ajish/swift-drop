@@ -1,94 +1,110 @@
 'use client';
 
-import { Box, Typography, Tabs, Tab } from '@mui/material';
-import { motion, AnimatePresence } from 'framer-motion';
-import { CheckCircle, HourglassEmpty, Cancel } from '@mui/icons-material';
-import { useState } from 'react';
-import { useFileTransfer } from '@/hooks/useFileTransfer';
-import { TransferStatus as TS } from '@/types';
-import TransferProgress from './TransferProgress';
+import { useState, useEffect } from 'react';
+import { Box, Typography, Button, List, ListItem, ListItemIcon, ListItemText, Snackbar, Alert } from '@mui/material';
+import { Download, CheckCircle, HourglassEmpty } from '@mui/icons-material';
+import FileIcon from '@/components/ui/FileIcon';
+import { formatFileSize } from '@/lib/utils';
 import EmptyState from '@/components/ui/EmptyState';
 
+interface ReceivedFile {
+  fileId: string;
+  fileName: string;
+  fileSize: number;
+  fileType: string;
+  url: string;
+  fromId: string;
+}
+
 export default function TransferList() {
-  const [tab, setTab] = useState(0);
-  const { transfers, cancelTransfer } = useFileTransfer();
+  const [receivedFiles, setReceivedFiles] = useState<ReceivedFile[]>([]);
+  const [notification, setNotification] = useState<ReceivedFile | null>(null);
 
-  const activeTransfers = transfers.filter(
-    (t) =>
-      t.status === TS.Transferring ||
-      t.status === TS.Pending ||
-      t.status === TS.Negotiating ||
-      t.status === TS.Paused
-  );
+  useEffect(() => {
+    const handleReceived = (e: Event) => {
+      const detail = (e as CustomEvent).detail as ReceivedFile;
+      setReceivedFiles((prev) => [detail, ...prev]);
+      setNotification(detail);
+    };
 
-  const completedTransfers = transfers.filter((t) => t.status === TS.Completed);
-  const failedTransfers = transfers.filter(
-    (t) => t.status === TS.Failed || t.status === TS.Cancelled
-  );
+    window.addEventListener('file:received', handleReceived);
+    return () => window.removeEventListener('file:received', handleReceived);
+  }, []);
 
-  const currentList = tab === 0 ? activeTransfers : tab === 1 ? completedTransfers : failedTransfers;
+  const handleDownload = (file: ReceivedFile) => {
+    const link = document.createElement('a');
+    link.href = file.url;
+    link.download = file.fileName;
+    link.click();
+  };
 
   return (
-    <Box>
-      <Tabs
-        value={tab}
-        onChange={(_, v) => setTab(v)}
-        sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
-      >
-        <Tab
-          icon={<HourglassEmpty />}
-          iconPosition="start"
-          label={`Active (${activeTransfers.length})`}
-        />
-        <Tab
-          icon={<CheckCircle />}
-          iconPosition="start"
-          label={`Completed (${completedTransfers.length})`}
-        />
-        <Tab
-          icon={<Cancel />}
-          iconPosition="start"
-          label={`Failed (${failedTransfers.length})`}
-        />
-      </Tabs>
+    <Box sx={{ p: 2 }}>
+      <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 2 }}>
+        <Download sx={{ mr: 1, verticalAlign: 'middle' }} />
+        Received Files
+      </Typography>
 
-      {currentList.length === 0 ? (
+      {receivedFiles.length === 0 ? (
         <EmptyState
-          icon={
-            tab === 0 ? (
-              <HourglassEmpty sx={{ fontSize: 64 }} />
-            ) : tab === 1 ? (
-              <CheckCircle sx={{ fontSize: 64 }} />
-            ) : (
-              <Cancel sx={{ fontSize: 64 }} />
-            )
-          }
-          title={tab === 0 ? 'No active transfers' : tab === 1 ? 'No completed transfers' : 'No failed transfers'}
-          description={
-            tab === 0
-              ? 'Select a peer and send files to start a transfer.'
-              : tab === 1
-              ? 'Completed transfers will appear here.'
-              : 'Failed or cancelled transfers will appear here.'
-          }
+          icon={<HourglassEmpty sx={{ fontSize: 64 }} />}
+          title="No files received"
+          description="Files sent to you will appear here."
         />
       ) : (
-        <AnimatePresence>
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            {currentList.map((transfer) => (
-              <TransferProgress
-                key={transfer.id}
-                transfer={transfer}
-                onCancel={
-                  transfer.status === TS.Transferring || transfer.status === TS.Paused
-                    ? () => cancelTransfer(transfer.id)
-                    : undefined
-                }
+        <List>
+          {receivedFiles.map((file) => (
+            <ListItem
+              key={file.fileId}
+              sx={{
+                border: 1,
+                borderColor: 'divider',
+                borderRadius: 2,
+                mb: 1,
+                bgcolor: 'background.paper',
+              }}
+            >
+              <ListItemIcon>
+                <FileIcon mimeType={file.fileType} size={40} />
+              </ListItemIcon>
+              <ListItemText
+                primary={file.fileName}
+                secondary={formatFileSize(file.fileSize)}
               />
-            ))}
-          </Box>
-        </AnimatePresence>
+              <Button
+                variant="contained"
+                size="small"
+                startIcon={<Download />}
+                onClick={() => handleDownload(file)}
+              >
+                Download
+              </Button>
+            </ListItem>
+          ))}
+        </List>
       )}
+
+      <Snackbar
+        open={!!notification}
+        autoHideDuration={5000}
+        onClose={() => setNotification(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+      >
+        <Alert
+          onClose={() => setNotification(null)}
+          severity="success"
+          variant="filled"
+          action={
+            notification && (
+              <Button color="inherit" size="small" onClick={() => { handleDownload(notification); setNotification(null); }}>
+                Download
+              </Button>
+            )
+          }
+        >
+          {notification?.fileName} received!
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

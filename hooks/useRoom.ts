@@ -170,6 +170,40 @@ export function useRoom() {
       window.dispatchEvent(new CustomEvent('notes:sync', { detail: data }));
     });
 
+    const fileChunks = new Map<string, { chunks: string[]; fileName: string; fileSize: number; fileType: string; totalChunks: number }>();
+
+    const unsubFileData = socketClient.on<{ fromId: string; fileId: string; chunkIndex: number; data: string; totalChunks: number; fileName: string; fileSize: number; fileType: string }>('file-data', (data) => {
+      const key = data.fileId;
+      if (!fileChunks.has(key)) {
+        fileChunks.set(key, { chunks: [], fileName: data.fileName, fileSize: data.fileSize, fileType: data.fileType, totalChunks: data.totalChunks });
+      }
+      const entry = fileChunks.get(key)!;
+      entry.chunks[data.chunkIndex] = data.data;
+    });
+
+    const unsubFileComplete = socketClient.on<{ fromId: string; fileId: string; fileName: string; fileSize: number; fileType: string; totalChunks: number }>('file-complete', (data) => {
+      const entry = fileChunks.get(data.fileId);
+      if (!entry) return;
+
+      const validChunks = entry.chunks.filter(Boolean);
+      const byteArrays = validChunks.map((dataUrl) => {
+        const base64 = dataUrl.split(',')[1];
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+      });
+
+      const blob = new Blob(byteArrays, { type: data.fileType || 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+
+      window.dispatchEvent(new CustomEvent('file:received', {
+        detail: { fileId: data.fileId, fileName: data.fileName, fileSize: data.fileSize, fileType: data.fileType, url, fromId: data.fromId },
+      }));
+
+      fileChunks.delete(data.fileId);
+    });
+
     return () => {
       unsubRoomCreated();
       unsubRoomJoined();
@@ -184,6 +218,8 @@ export function useRoom() {
       unsubIce();
       unsubWhiteboard();
       unsubNotes();
+      unsubFileData();
+      unsubFileComplete();
       socketClient.disconnect();
       connectedRef.current = false;
     };
