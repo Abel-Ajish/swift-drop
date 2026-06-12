@@ -1,24 +1,21 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import { Box, Typography, Tabs, Tab, IconButton, Tooltip } from '@mui/material';
 import { Edit, Visibility, ContentCopy } from '@mui/icons-material';
-import { motion } from 'framer-motion';
 import GlassCard from '@/components/ui/GlassCard';
+import { useNotes } from '@/hooks/useNotes';
 
 interface SharedNotesProps {
   roomId: string;
 }
 
 export default function SharedNotes({ roomId }: SharedNotesProps) {
-  const [content, setContent] = useState('# Shared Notes\n\nStart typing here...\n\n');
+  const { content, lastEditedBy, updateContent } = useNotes(roomId);
   const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
-  const [lastEdited, setLastEdited] = useState<string>('You');
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(content);
-    } catch {}
+    try { await navigator.clipboard.writeText(content); } catch {}
   };
 
   const simpleMarkdown = (text: string) => {
@@ -35,15 +32,7 @@ export default function SharedNotes({ roomId }: SharedNotesProps) {
 
   return (
     <GlassCard sx={{ display: 'flex', flexDirection: 'column', height: '100%', p: 0 }}>
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          p: 1,
-          borderBottom: 1,
-          borderColor: 'divider',
-        }}
-      >
+      <Box sx={{ display: 'flex', alignItems: 'center', p: 1, borderBottom: 1, borderColor: 'divider' }}>
         <Tabs
           value={viewMode === 'edit' ? 0 : 1}
           onChange={(_, v) => setViewMode(v === 0 ? 'edit' : 'preview')}
@@ -54,9 +43,7 @@ export default function SharedNotes({ roomId }: SharedNotesProps) {
         </Tabs>
         <Box sx={{ flex: 1 }} />
         <Tooltip title="Copy to clipboard">
-          <IconButton size="small" onClick={handleCopy}>
-            <ContentCopy fontSize="small" />
-          </IconButton>
+          <IconButton size="small" onClick={handleCopy}><ContentCopy fontSize="small" /></IconButton>
         </Tooltip>
       </Box>
 
@@ -65,22 +52,12 @@ export default function SharedNotes({ roomId }: SharedNotesProps) {
           <Box
             component="textarea"
             value={content}
-            onChange={(e) => {
-              setContent(e.target.value);
-              setLastEdited('You');
-            }}
+            onChange={(e) => updateContent(e.target.value)}
+            placeholder="Start typing shared notes..."
             sx={{
-              width: '100%',
-              height: '100%',
-              border: 'none',
-              outline: 'none',
-              resize: 'none',
-              p: 2,
-              fontFamily: "'JetBrains Mono', monospace",
-              fontSize: '0.9rem',
-              lineHeight: 1.6,
-              bgcolor: 'transparent',
-              color: 'text.primary',
+              width: '100%', height: '100%', border: 'none', outline: 'none', resize: 'none', p: 2,
+              fontFamily: "'JetBrains Mono', monospace", fontSize: '0.9rem', lineHeight: 1.6,
+              bgcolor: 'transparent', color: 'text.primary',
             }}
           />
         ) : (
@@ -91,18 +68,9 @@ export default function SharedNotes({ roomId }: SharedNotesProps) {
         )}
       </Box>
 
-      <Box
-        sx={{
-          p: 1,
-          borderTop: 1,
-          borderColor: 'divider',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-        }}
-      >
+      <Box sx={{ p: 1, borderTop: 1, borderColor: 'divider', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Typography variant="caption" color="text.secondary">
-          Last edited by {lastEdited}
+          {lastEditedBy ? `Last edited by ${lastEditedBy}` : 'No edits yet'}
         </Typography>
         <Typography variant="caption" color="text.secondary">
           {content.length} characters

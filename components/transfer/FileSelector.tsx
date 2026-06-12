@@ -11,15 +11,13 @@ import {
   ListItemIcon,
   ListItemText,
   ListItemSecondaryAction,
-  Tooltip,
+  Avatar,
 } from '@mui/material';
-import { CloudUpload, FolderOpen, Close, Send, ContentPaste } from '@mui/icons-material';
-import { motion } from 'framer-motion';
+import { CloudUpload, Close, Send, CheckCircle } from '@mui/icons-material';
 import FileIcon from '@/components/ui/FileIcon';
 import { useAppStore } from '@/store/useAppStore';
-import { socketClient } from '@/lib/socket';
 import { formatFileSize, generateId } from '@/lib/utils';
-import { MAX_FILE_SIZE } from '@/lib/constants';
+import { MAX_FILE_SIZE, CHUNK_SIZE_DEFAULT } from '@/lib/constants';
 import GlassCard from '@/components/ui/GlassCard';
 
 interface FileSelectorProps {
@@ -29,14 +27,17 @@ interface FileSelectorProps {
 export default function FileSelector({ roomId }: FileSelectorProps) {
   const [files, setFiles] = useState<File[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
-  const [textShare, setTextShare] = useState('');
+  const [selectedPeer, setSelectedPeer] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const peers = useAppStore((s) => s.peers);
+  const username = useAppStore((s) => s.username);
 
   const addFiles = useCallback((newFiles: FileList | File[]) => {
     const fileArray = Array.from(newFiles).filter((f) => f.size <= MAX_FILE_SIZE);
     setFiles((prev) => [...prev, ...fileArray]);
+    setSent(false);
   }, []);
 
   const removeFile = useCallback((index: number) => {
@@ -62,44 +63,41 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
   }, []);
 
   const handleSendFiles = async () => {
-    if (files.length === 0 || peers.length === 0) return;
+    if (files.length === 0 || !selectedPeer) return;
     setSending(true);
+
+    const targetPeer = peers.find((p) => p.id === selectedPeer);
+    if (!targetPeer) {
+      setSending(false);
+      return;
+    }
 
     for (const file of files) {
       const fileId = generateId();
-      const chunkSize = 256 * 1024;
+      const chunkSize = CHUNK_SIZE_DEFAULT;
       const totalChunks = Math.ceil(file.size / chunkSize);
 
-      for (const peer of peers) {
-        socketClient.sendTransferStart(
-          peer.id,
+      window.dispatchEvent(new CustomEvent('file-transfer:start', {
+        detail: {
           fileId,
-          file.name,
-          file.size,
-          totalChunks
-        );
-      }
+          fileName: file.name,
+          fileSize: file.size,
+          fileType: file.type,
+          targetPeerId: selectedPeer,
+          file,
+          chunkSize,
+          totalChunks,
+        },
+      }));
     }
 
     setTimeout(() => {
       setSending(false);
+      setSent(true);
       setFiles([]);
-    }, 1000);
-  };
-
-  const handleSendText = () => {
-    if (!textShare.trim()) return;
-    socketClient.sendChatMessage(roomId, textShare, useAppStore.getState().username || 'Anonymous');
-    setTextShare('');
-  };
-
-  const handlePaste = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      setTextShare(text);
-    } catch {
-      // clipboard access denied
-    }
+      setSelectedPeer(null);
+      setTimeout(() => setSent(false), 3000);
+    }, 500);
   };
 
   return (
@@ -135,10 +133,7 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
             cursor: 'pointer',
             bgcolor: isDragOver ? 'action.hover' : 'transparent',
             transition: 'all 0.2s',
-            '&:hover': {
-              borderColor: 'primary.main',
-              bgcolor: 'action.hover',
-            },
+            '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
           }}
         >
           <CloudUpload sx={{ fontSize: 48, color: 'text.secondary', mb: 1 }} />
@@ -158,10 +153,7 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
                   <ListItemIcon>
                     <FileIcon mimeType={file.type} size={32} />
                   </ListItemIcon>
-                  <ListItemText
-                    primary={file.name}
-                    secondary={formatFileSize(file.size)}
-                  />
+                  <ListItemText primary={file.name} secondary={formatFileSize(file.size)} />
                   <ListItemSecondaryAction>
                     <IconButton size="small" onClick={() => removeFile(index)}>
                       <Close fontSize="small" />
@@ -170,69 +162,68 @@ export default function FileSelector({ roomId }: FileSelectorProps) {
                 </ListItem>
               ))}
             </List>
-
-            <Button
-              variant="contained"
-              fullWidth
-              startIcon={<Send />}
-              onClick={handleSendFiles}
-              disabled={sending || peers.length === 0}
-              sx={{ mt: 2 }}
-            >
-              {sending ? 'Sending...' : `Send ${files.length} file${files.length !== 1 ? 's' : ''}`}
-            </Button>
-
-            {peers.length === 0 && (
-              <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block', textAlign: 'center' }}>
-                No peers connected. Share the room link with others.
-              </Typography>
-            )}
           </Box>
         )}
-      </GlassCard>
 
-      <GlassCard>
-        <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 2 }}>
-          Share Text
-        </Typography>
-        <Box sx={{ display: 'flex', gap: 1, mb: 2 }}>
-          <Tooltip title="Paste from clipboard">
-            <IconButton onClick={handlePaste} size="small">
-              <ContentPaste />
-            </IconButton>
-          </Tooltip>
-        </Box>
-        <Box
-          component="textarea"
-          value={textShare}
-          onChange={(e) => setTextShare(e.target.value)}
-          placeholder="Type or paste text to share..."
-          rows={4}
-          sx={{
-            width: '100%',
-            p: 1.5,
-            borderRadius: 1,
-            border: 1,
-            borderColor: 'divider',
-            bgcolor: 'background.paper',
-            color: 'text.primary',
-            fontFamily: 'monospace',
-            fontSize: '0.875rem',
-            resize: 'vertical',
-            outline: 'none',
-            '&:focus': { borderColor: 'primary.main' },
-          }}
-        />
-        <Button
-          variant="contained"
-          fullWidth
-          startIcon={<Send />}
-          onClick={handleSendText}
-          disabled={!textShare.trim() || peers.length === 0}
-          sx={{ mt: 2 }}
-        >
-          Share Text
-        </Button>
+        {peers.length > 0 && files.length > 0 && (
+          <Box sx={{ mt: 3 }}>
+            <Typography variant="body2" fontWeight={600} sx={{ mb: 1.5 }}>
+              Send to:
+            </Typography>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              {peers.map((peer) => (
+                <Box
+                  key={peer.id}
+                  onClick={() => setSelectedPeer(peer.id)}
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 1.5,
+                    p: 1.5,
+                    borderRadius: 2,
+                    border: '2px solid',
+                    borderColor: selectedPeer === peer.id ? 'primary.main' : 'divider',
+                    bgcolor: selectedPeer === peer.id ? 'action.hover' : 'transparent',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s',
+                    '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
+                  }}
+                >
+                  <Avatar sx={{ width: 36, height: 36, bgcolor: 'primary.main', fontSize: 14 }}>
+                    {peer.deviceInfo.name.charAt(0).toUpperCase()}
+                  </Avatar>
+                  <Box sx={{ flex: 1 }}>
+                    <Typography variant="body2" fontWeight={600}>{peer.deviceInfo.name}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {peer.deviceInfo.os} · {peer.deviceInfo.browser}
+                    </Typography>
+                  </Box>
+                  {selectedPeer === peer.id && <CheckCircle color="primary" />}
+                </Box>
+              ))}
+            </Box>
+          </Box>
+        )}
+
+        {peers.length === 0 && files.length > 0 && (
+          <Typography variant="caption" color="text.secondary" sx={{ mt: 2, display: 'block', textAlign: 'center' }}>
+            No peers connected. Share the room link with others.
+          </Typography>
+        )}
+
+        {files.length > 0 && (
+          <Button
+            variant="contained"
+            fullWidth
+            startIcon={sent ? <CheckCircle /> : <Send />}
+            onClick={handleSendFiles}
+            disabled={sending || !selectedPeer}
+            color={sent ? 'success' : 'primary'}
+            sx={{ mt: 3 }}
+          >
+            {sending ? 'Sending...' : sent ? 'Sent!' : `Send ${files.length} file${files.length !== 1 ? 's' : ''}`}
+          </Button>
+        )}
       </GlassCard>
     </Box>
   );

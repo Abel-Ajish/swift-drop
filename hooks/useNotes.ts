@@ -3,115 +3,77 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAppStore } from '@/store/useAppStore';
 import { socketClient } from '@/lib/socket';
-import { generateId } from '@/lib/utils';
-import type { SharedNote } from '@/types';
+
+interface NoteState {
+  content: string;
+  lastEditedBy: string;
+  lastEditedAt: number;
+}
 
 const STORAGE_KEY = 'swiftdrop_notes';
 
-export function useNotes() {
-  const currentRoom = useAppStore((s) => s.currentRoom);
-  const [note, setNote] = useState<SharedNote | null>(null);
+export function useNotes(roomId: string) {
+  const [note, setNote] = useState<NoteState>({ content: '', lastEditedBy: '', lastEditedAt: 0 });
   const [lastEditedBy, setLastEditedBy] = useState<string>('');
-  const [isSyncing, setIsSyncing] = useState(false);
 
   useEffect(() => {
-    if (!currentRoom) {
-      setNote(null);
-      return;
-    }
-
-    try {
-      const stored = localStorage.getItem(`${STORAGE_KEY}_${currentRoom.id}`);
-      if (stored) {
-        const parsed = JSON.parse(stored) as SharedNote;
+    const stored = localStorage.getItem(`${STORAGE_KEY}_${roomId}`);
+    if (stored) {
+      try {
+        const parsed = JSON.parse(stored) as NoteState;
         setNote(parsed);
         setLastEditedBy(parsed.lastEditedBy);
-      } else {
-        const initial: SharedNote = {
-          id: currentRoom.id,
-          content: '',
-          lastEditedBy: '',
-          lastEditedAt: Date.now(),
-        };
-        setNote(initial);
-        localStorage.setItem(`${STORAGE_KEY}_${currentRoom.id}`, JSON.stringify(initial));
+      } catch {
+        // ignore
       }
-    } catch {
-      const initial: SharedNote = {
-        id: currentRoom.id,
-        content: '',
-        lastEditedBy: '',
+    }
+  }, [roomId]);
+
+  useEffect(() => {
+    const unsub = socketClient.on<{ fromId: string; notes: string }>('notes-sync', (data) => {
+      const updated: NoteState = {
+        content: data.notes,
+        lastEditedBy: data.fromId,
         lastEditedAt: Date.now(),
       };
-      setNote(initial);
-    }
-
-    const unsub = socketClient.on<SharedNote>('note-sync', (syncedNote) => {
-      if (syncedNote.id === currentRoom.id) {
-        setNote(syncedNote);
-        setLastEditedBy(syncedNote.lastEditedBy);
-        localStorage.setItem(`${STORAGE_KEY}_${currentRoom.id}`, JSON.stringify(syncedNote));
-      }
+      setNote(updated);
+      setLastEditedBy(data.fromId);
+      localStorage.setItem(`${STORAGE_KEY}_${roomId}`, JSON.stringify(updated));
     });
 
     return unsub;
-  }, [currentRoom]);
+  }, [roomId]);
 
   const updateContent = useCallback(
     (content: string) => {
-      const room = useAppStore.getState().currentRoom;
-      if (!room || !note) return;
-
-      const updated: SharedNote = {
-        ...note,
+      const myId = useAppStore.getState().myPeerId || socketClient.getSocketId() || 'local';
+      const updated: NoteState = {
         content,
-        lastEditedBy: room.ownerId,
+        lastEditedBy: myId,
         lastEditedAt: Date.now(),
       };
 
       setNote(updated);
-      setLastEditedBy(room.ownerId);
-      localStorage.setItem(`${STORAGE_KEY}_${room.id}`, JSON.stringify(updated));
-      socketClient.sendNotesSync(room.id, updated.content);
+      setLastEditedBy(myId);
+      localStorage.setItem(`${STORAGE_KEY}_${roomId}`, JSON.stringify(updated));
+      socketClient.sendNotesSync(roomId, content);
     },
-    [note]
+    [roomId]
   );
 
   const clearNote = useCallback(() => {
-    const room = useAppStore.getState().currentRoom;
-    if (!room || !note) return;
-
-    const updated: SharedNote = {
-      ...note,
-      content: '',
-      lastEditedBy: room.ownerId,
-      lastEditedAt: Date.now(),
-    };
-
+    const myId = useAppStore.getState().myPeerId || socketClient.getSocketId() || 'local';
+    const updated: NoteState = { content: '', lastEditedBy: myId, lastEditedAt: Date.now() };
     setNote(updated);
-    localStorage.setItem(`${STORAGE_KEY}_${room.id}`, JSON.stringify(updated));
-    socketClient.sendNotesSync(room.id, updated.content);
-  }, [note]);
-
-  const exportNote = useCallback(
-    (format: 'text' | 'markdown' = 'text'): string | null => {
-      if (!note) return null;
-      if (format === 'markdown') {
-        return `# Shared Note\n\n${note.content}\n\n---\n*Last edited: ${new Date(note.lastEditedAt).toISOString()}*`;
-      }
-      return note.content;
-    },
-    [note]
-  );
+    localStorage.setItem(`${STORAGE_KEY}_${roomId}`, JSON.stringify(updated));
+    socketClient.sendNotesSync(roomId, '');
+  }, [roomId]);
 
   return {
-    note,
-    content: note?.content || '',
+    content: note.content,
     lastEditedBy,
-    isSyncing,
     updateContent,
     clearNote,
-    exportNote,
   };
 }
 

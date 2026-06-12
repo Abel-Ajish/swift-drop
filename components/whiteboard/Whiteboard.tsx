@@ -1,20 +1,11 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Box, IconButton, Tooltip, Divider, Slider, Typography } from '@mui/material';
-import {
-  Undo,
-  Redo,
-  Delete,
-  Save,
-  Edit,
-  Circle,
-  Square,
-  Straighten,
-  FormatColorFill,
-} from '@mui/icons-material';
-import { motion } from 'framer-motion';
+import { Box, IconButton, Tooltip, Divider, Slider } from '@mui/material';
+import { Undo, Redo, Delete, Save, Edit, Circle, Square, Straighten, FormatColorFill } from '@mui/icons-material';
 import GlassCard from '@/components/ui/GlassCard';
+import { useAppStore } from '@/store/useAppStore';
+import { socketClient } from '@/lib/socket';
 
 interface WhiteboardProps {
   roomId: string;
@@ -38,7 +29,6 @@ export default function Whiteboard({ roomId }: WhiteboardProps) {
   const [lineWidth, setLineWidth] = useState(3);
   const [lines, setLines] = useState<Line[]>([]);
   const [undoStack, setUndoStack] = useState<Line[]>([]);
-  const [redoStack, setRedoStack] = useState<Line[]>([]);
   const currentLineRef = useRef<{ x: number; y: number }[]>([]);
 
   const redraw = useCallback(() => {
@@ -89,26 +79,34 @@ export default function Whiteboard({ roomId }: WhiteboardProps) {
     }
   }, [lines]);
 
-  useEffect(() => {
-    redraw();
-  }, [redraw]);
+  useEffect(() => { redraw(); }, [redraw]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const container = canvas.parentElement;
     if (!container) return;
-
     const resize = () => {
       canvas.width = container.clientWidth;
       canvas.height = container.clientHeight;
       redraw();
     };
-
     resize();
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, [redraw]);
+
+  useEffect(() => {
+    const handleSync = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail.fromId !== useAppStore.getState().myPeerId) {
+        const syncData = detail.data || detail;
+        setLines(syncData.lines || []);
+      }
+    };
+    window.addEventListener('whiteboard:sync', handleSync);
+    return () => window.removeEventListener('whiteboard:sync', handleSync);
+  }, []);
 
   const getCanvasPoint = (e: React.MouseEvent | React.TouchEvent) => {
     const canvas = canvasRef.current;
@@ -116,16 +114,12 @@ export default function Whiteboard({ roomId }: WhiteboardProps) {
     const rect = canvas.getBoundingClientRect();
     const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
     const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    return {
-      x: clientX - rect.left,
-      y: clientY - rect.top,
-    };
+    return { x: clientX - rect.left, y: clientY - rect.top };
   };
 
   const handleStart = (e: React.MouseEvent | React.TouchEvent) => {
     setIsDrawing(true);
-    const point = getCanvasPoint(e);
-    currentLineRef.current = [point];
+    currentLineRef.current = [getCanvasPoint(e)];
   };
 
   const handleMove = (e: React.MouseEvent | React.TouchEvent) => {
@@ -165,9 +159,12 @@ export default function Whiteboard({ roomId }: WhiteboardProps) {
         width: currentTool === 'eraser' ? lineWidth * 3 : lineWidth,
         tool: currentTool,
       };
-      setLines((prev) => [...prev, newLine]);
+      setLines((prev) => {
+        const updated = [...prev, newLine];
+        socketClient.sendWhiteboardSync(roomId, { lines: updated });
+        return updated;
+      });
       setUndoStack([]);
-      setRedoStack([]);
       currentLineRef.current = [];
     }
   };
@@ -175,7 +172,11 @@ export default function Whiteboard({ roomId }: WhiteboardProps) {
   const handleUndo = () => {
     if (lines.length === 0) return;
     const lastLine = lines[lines.length - 1];
-    setLines((prev) => prev.slice(0, -1));
+    setLines((prev) => {
+      const updated = prev.slice(0, -1);
+      socketClient.sendWhiteboardSync(roomId, { lines: updated });
+      return updated;
+    });
     setUndoStack((prev) => [...prev, lastLine]);
   };
 
@@ -183,13 +184,17 @@ export default function Whiteboard({ roomId }: WhiteboardProps) {
     if (undoStack.length === 0) return;
     const lastUndone = undoStack[undoStack.length - 1];
     setUndoStack((prev) => prev.slice(0, -1));
-    setLines((prev) => [...prev, lastUndone]);
+    setLines((prev) => {
+      const updated = [...prev, lastUndone];
+      socketClient.sendWhiteboardSync(roomId, { lines: updated });
+      return updated;
+    });
   };
 
   const handleClear = () => {
     setLines([]);
     setUndoStack([]);
-    setRedoStack([]);
+    socketClient.sendWhiteboardSync(roomId, { lines: [] });
   };
 
   const handleExport = () => {
@@ -211,17 +216,7 @@ export default function Whiteboard({ roomId }: WhiteboardProps) {
 
   return (
     <GlassCard sx={{ p: 0, overflow: 'hidden', height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 1,
-          p: 1,
-          borderBottom: 1,
-          borderColor: 'divider',
-          flexWrap: 'wrap',
-        }}
-      >
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 1, borderBottom: 1, borderColor: 'divider', flexWrap: 'wrap' }}>
         {tools.map((tool) => (
           <Tooltip key={tool.id} title={tool.label}>
             <IconButton
@@ -245,11 +240,7 @@ export default function Whiteboard({ roomId }: WhiteboardProps) {
               key={color}
               onClick={() => setCurrentColor(color)}
               sx={{
-                width: 24,
-                height: 24,
-                borderRadius: '50%',
-                bgcolor: color,
-                cursor: 'pointer',
+                width: 24, height: 24, borderRadius: '50%', bgcolor: color, cursor: 'pointer',
                 border: currentColor === color ? '2px solid' : '2px solid transparent',
                 borderColor: currentColor === color ? 'primary.main' : 'transparent',
                 transition: 'border-color 0.2s',
@@ -261,38 +252,15 @@ export default function Whiteboard({ roomId }: WhiteboardProps) {
         <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
 
         <Box sx={{ width: 100, px: 1 }}>
-          <Slider
-            size="small"
-            value={lineWidth}
-            onChange={(_, v) => setLineWidth(v as number)}
-            min={1}
-            max={20}
-            sx={{ py: 0 }}
-          />
+          <Slider size="small" value={lineWidth} onChange={(_, v) => setLineWidth(v as number)} min={1} max={20} sx={{ py: 0 }} />
         </Box>
 
         <Box sx={{ flex: 1 }} />
 
-        <Tooltip title="Undo">
-          <IconButton size="small" onClick={handleUndo} disabled={lines.length === 0}>
-            <Undo fontSize="small" />
-          </IconButton>
-        </Tooltip>
-        <Tooltip title="Redo">
-          <IconButton size="small" onClick={handleRedo} disabled={undoStack.length === 0}>
-            <Redo fontSize="small" />
-          </IconButton>
-        </Tooltip>
-        <Tooltip title="Clear">
-          <IconButton size="small" onClick={handleClear} disabled={lines.length === 0}>
-            <Delete fontSize="small" />
-          </IconButton>
-        </Tooltip>
-        <Tooltip title="Export">
-          <IconButton size="small" onClick={handleExport}>
-            <Save fontSize="small" />
-          </IconButton>
-        </Tooltip>
+        <Tooltip title="Undo"><IconButton size="small" onClick={handleUndo} disabled={lines.length === 0}><Undo fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title="Redo"><IconButton size="small" onClick={handleRedo} disabled={undoStack.length === 0}><Redo fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title="Clear"><IconButton size="small" onClick={handleClear} disabled={lines.length === 0}><Delete fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title="Export"><IconButton size="small" onClick={handleExport}><Save fontSize="small" /></IconButton></Tooltip>
       </Box>
 
       <Box sx={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
