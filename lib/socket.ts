@@ -240,6 +240,33 @@ class SocketClient {
   getSocketId(): string | undefined {
     return this.socket?.id;
   }
+
+  waitForConnection(timeoutMs: number = 10000): Promise<void> {
+    if (this.socket?.connected) return Promise.resolve();
+
+    return new Promise((resolve, reject) => {
+      if (!this.socket) {
+        reject(new Error('Socket not initialized'));
+        return;
+      }
+
+      const timer = setTimeout(() => {
+        reject(new Error('Connection timeout'));
+      }, timeoutMs);
+
+      const onConnect = () => {
+        clearTimeout(timer);
+        this.socket?.off('connect', onConnect);
+        resolve();
+      };
+
+      this.socket.on('connect', onConnect);
+
+      if (!this.socket.connected) {
+        this.socket.connect();
+      }
+    });
+  }
 }
 
 export const socketClient = new SocketClient();
