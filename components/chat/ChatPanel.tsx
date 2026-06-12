@@ -3,16 +3,17 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Box, TextField, IconButton, Typography, InputAdornment } from '@mui/material';
 import { Send, EmojiEmotions } from '@mui/icons-material';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
 import { useAppStore } from '@/store/useAppStore';
-import { SOCKET_URL } from '@/lib/constants';
+import { socketClient } from '@/lib/socket';
+import { generateId } from '@/lib/utils';
 import ChatMessageComponent from './ChatMessage';
 
 interface ChatPanelProps {
   roomId: string;
 }
 
-const EMOJI_LIST = ['😀', '😂', '❤️', '👍', '🔥', '🎉', '😎', '🤔', '👍', '🚀', '📁', '✅'];
+const EMOJI_LIST = ['😀', '😂', '❤️', '👍', '🔥', '🎉', '😎', '🤔', '🚀', '📁', '✅', '👋'];
 
 export default function ChatPanel({ roomId }: ChatPanelProps) {
   const [input, setInput] = useState('');
@@ -35,26 +36,8 @@ export default function ChatPanel({ roomId }: ChatPanelProps) {
     const text = input.trim();
     if (!text) return;
 
-    const msg = {
-      id: `msg-${Date.now()}-${Math.random()}`,
-      roomId,
-      senderId: myPeerId,
-      senderName: username,
-      content: text,
-      type: 'text' as const,
-      timestamp: Date.now(),
-    };
-
-    addMessage(msg);
+    socketClient.sendChatMessage(roomId, text, username || 'Anonymous');
     setInput('');
-
-    try {
-      const ws = new WebSocket(SOCKET_URL.replace('http', 'ws'));
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'chat-message', roomId, message: text, username }));
-        ws.close();
-      };
-    } catch {}
   };
 
   const handleEmojiClick = (emoji: string) => {
@@ -84,17 +67,11 @@ export default function ChatPanel({ roomId }: ChatPanelProps) {
 
         <AnimatePresence>
           {messages.map((msg) => (
-            <motion.div
+            <ChatMessageComponent
               key={msg.id}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-            >
-              <ChatMessageComponent
-                message={msg}
-                isOwn={msg.senderId === myPeerId}
-              />
-            </motion.div>
+              message={msg}
+              isOwn={msg.senderId === myPeerId}
+            />
           ))}
         </AnimatePresence>
         <div ref={messagesEndRef} />
@@ -103,23 +80,22 @@ export default function ChatPanel({ roomId }: ChatPanelProps) {
       <Box sx={{ position: 'relative' }}>
         <AnimatePresence>
           {showEmoji && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              style={{
+            <Box
+              sx={{
                 position: 'absolute',
                 bottom: '100%',
                 left: 8,
                 right: 8,
-                background: 'var(--md-surface-container-high)',
-                borderRadius: 12,
-                padding: '8px',
+                bgcolor: 'background.paper',
+                borderRadius: 2,
+                p: 1,
                 display: 'flex',
                 flexWrap: 'wrap',
-                gap: 4,
+                gap: 0.5,
                 zIndex: 10,
-                boxShadow: 'var(--md-elevation-2)',
+                boxShadow: 3,
+                border: 1,
+                borderColor: 'divider',
               }}
             >
               {EMOJI_LIST.map((emoji) => (
@@ -127,7 +103,7 @@ export default function ChatPanel({ roomId }: ChatPanelProps) {
                   <span style={{ fontSize: 20 }}>{emoji}</span>
                 </IconButton>
               ))}
-            </motion.div>
+            </Box>
           )}
         </AnimatePresence>
 

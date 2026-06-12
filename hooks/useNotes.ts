@@ -72,7 +72,7 @@ export function useNotes() {
       setNote(updated);
       setLastEditedBy(room.ownerId);
       localStorage.setItem(`${STORAGE_KEY}_${room.id}`, JSON.stringify(updated));
-      socketClient.sendNoteSync(room.id, updated);
+      socketClient.sendNotesSync(room.id, updated.content);
     },
     [note]
   );
@@ -90,7 +90,7 @@ export function useNotes() {
 
     setNote(updated);
     localStorage.setItem(`${STORAGE_KEY}_${room.id}`, JSON.stringify(updated));
-    socketClient.sendNoteSync(room.id, updated);
+    socketClient.sendNotesSync(room.id, updated.content);
   }, [note]);
 
   const exportNote = useCallback(

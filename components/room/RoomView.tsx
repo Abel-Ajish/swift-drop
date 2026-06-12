@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import {
   Box,
   Tabs,
@@ -19,26 +19,27 @@ import {
   ArrowBack,
 } from '@mui/icons-material';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useRouter } from 'next/navigation';
 import { useAppStore } from '@/store/useAppStore';
 import PeerGrid from './PeerGrid';
 import ChatPanel from '@/components/chat/ChatPanel';
 import Whiteboard from '@/components/whiteboard/Whiteboard';
 import SharedNotes from '@/components/notes/SharedNotes';
 import TransferList from '@/components/transfer/TransferList';
+import FileSelector from '@/components/transfer/FileSelector';
 
 interface RoomViewProps {
   roomId: string;
+  onLeave?: () => void;
 }
 
-export default function RoomView({ roomId }: RoomViewProps) {
+export default function RoomView({ roomId, onLeave }: RoomViewProps) {
   const [tab, setTab] = useState(0);
-  const router = useRouter();
   const peers = useAppStore((s) => s.peers);
   const messages = useAppStore((s) => s.messages);
 
   const tabs = [
-    { label: 'Peers', icon: <People /> },
+    { label: 'Send', icon: <Settings /> },
+    { label: 'Peers', icon: <People />, badge: peers.length },
     { label: 'Transfers', icon: <Settings /> },
     { label: 'Chat', icon: <Chat />, badge: messages.length },
     { label: 'Whiteboard', icon: <Draw /> },
@@ -49,7 +50,7 @@ export default function RoomView({ roomId }: RoomViewProps) {
     <Box sx={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 120px)' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, gap: 2 }}>
         <Tooltip title="Leave room">
-          <IconButton onClick={() => router.push('/')}>
+          <IconButton onClick={onLeave}>
             <ArrowBack />
           </IconButton>
         </Tooltip>
@@ -103,11 +104,12 @@ export default function RoomView({ roomId }: RoomViewProps) {
             transition={{ duration: 0.2 }}
             style={{ height: '100%' }}
           >
-            {tab === 0 && <PeerGrid />}
-            {tab === 1 && <TransferList />}
-            {tab === 2 && <ChatPanel roomId={roomId} />}
-            {tab === 3 && <Whiteboard roomId={roomId} />}
-            {tab === 4 && <SharedNotes roomId={roomId} />}
+            {tab === 0 && <FileSelector roomId={roomId} />}
+            {tab === 1 && <PeerGrid />}
+            {tab === 2 && <TransferList />}
+            {tab === 3 && <ChatPanel roomId={roomId} />}
+            {tab === 4 && <Whiteboard roomId={roomId} />}
+            {tab === 5 && <SharedNotes roomId={roomId} />}
           </motion.div>
         </AnimatePresence>
       </Box>

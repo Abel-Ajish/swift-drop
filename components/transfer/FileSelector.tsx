@@ -1,195 +1,239 @@
 'use client';
 
 import { useState, useRef, useCallback } from 'react';
-import { Box, Typography, Button, IconButton, List, ListItem, ListItemText, ListItemIcon, Chip } from '@mui/material';
-import { CloudUpload, Close, InsertDriveFile, Folder } from '@mui/icons-material';
-import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Box,
+  Typography,
+  IconButton,
+  Button,
+  List,
+  ListItem,
+  ListItemIcon,
+  ListItemText,
+  ListItemSecondaryAction,
+  Tooltip,
+} from '@mui/material';
+import { CloudUpload, FolderOpen, Close, Send, ContentPaste } from '@mui/icons-material';
+import { motion } from 'framer-motion';
 import FileIcon from '@/components/ui/FileIcon';
-import AnimatedProgress from '@/components/ui/AnimatedProgress';
-
-interface SelectedFile {
-  file: File;
-  id: string;
-}
+import { useAppStore } from '@/store/useAppStore';
+import { socketClient } from '@/lib/socket';
+import { formatFileSize, generateId } from '@/lib/utils';
+import { MAX_FILE_SIZE } from '@/lib/constants';
+import GlassCard from '@/components/ui/GlassCard';
 
 interface FileSelectorProps {
-  onFilesSelected: (files: File[]) => void;
+  roomId: string;
 }
 
-export default function FileSelector({ onFilesSelected }: FileSelectorProps) {
-  const [selectedFiles, setSelectedFiles] = useState<SelectedFile[]>([]);
+export default function FileSelector({ roomId }: FileSelectorProps) {
+  const [files, setFiles] = useState<File[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [textShare, setTextShare] = useState('');
+  const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
+  const peers = useAppStore((s) => s.peers);
 
-  const addFiles = useCallback((fileList: FileList | null) => {
-    if (!fileList) return;
-    const newFiles: SelectedFile[] = Array.from(fileList).map((file) => ({
-      file,
-      id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
-    }));
-    setSelectedFiles((prev) => [...prev, ...newFiles]);
+  const addFiles = useCallback((newFiles: FileList | File[]) => {
+    const fileArray = Array.from(newFiles).filter((f) => f.size <= MAX_FILE_SIZE);
+    setFiles((prev) => [...prev, ...fileArray]);
   }, []);
 
-  const removeFile = (id: string) => {
-    setSelectedFiles((prev) => prev.filter((f) => f.id !== id));
-  };
+  const removeFile = useCallback((index: number) => {
+    setFiles((prev) => prev.filter((_, i) => i !== index));
+  }, []);
 
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      setIsDragOver(false);
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (e.dataTransfer.files.length > 0) {
       addFiles(e.dataTransfer.files);
-    },
-    [addFiles]
-  );
+    }
+  }, [addFiles]);
 
-  const handleDragOver = (e: React.DragEvent) => {
+  const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(true);
+  }, []);
+
+  const handleDragLeave = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+  }, []);
+
+  const handleSendFiles = async () => {
+    if (files.length === 0 || peers.length === 0) return;
+    setSending(true);
+
+    for (const file of files) {
+      const fileId = generateId();
+      const chunkSize = 256 * 1024;
+      const totalChunks = Math.ceil(file.size / chunkSize);
+
+      for (const peer of peers) {
+        socketClient.sendTransferStart(
+          peer.id,
+          fileId,
+          file.name,
+          file.size,
+          totalChunks
+        );
+      }
+    }
+
+    setTimeout(() => {
+      setSending(false);
+      setFiles([]);
+    }, 1000);
   };
 
-  const handleDragLeave = () => setIsDragOver(false);
-
-  const formatSize = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
-    if (bytes < 1073741824) return `${(bytes / 1048576).toFixed(1)} MB`;
-    return `${(bytes / 1073741824).toFixed(2)} GB`;
+  const handleSendText = () => {
+    if (!textShare.trim()) return;
+    socketClient.sendChatMessage(roomId, textShare, useAppStore.getState().username || 'Anonymous');
+    setTextShare('');
   };
 
-  const totalSize = selectedFiles.reduce((sum, f) => sum + f.file.size, 0);
+  const handlePaste = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      setTextShare(text);
+    } catch {
+      // clipboard access denied
+    }
+  };
 
   return (
-    <Box>
-      <input
-        ref={inputRef}
-        type="file"
-        multiple
-        hidden
-        onChange={(e) => {
-          addFiles(e.target.files);
-          if (inputRef.current) inputRef.current.value = '';
-        }}
-      />
-      <input
-        ref={folderInputRef}
-        type="file"
-        // @ts-expect-error webkitdirectory
-        webkitdirectory=""
-        hidden
-        onChange={(e) => {
-          addFiles(e.target.files);
-          if (folderInputRef.current) folderInputRef.current.value = '';
-        }}
-      />
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, p: 2 }}>
+      <GlassCard>
+        <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 2 }}>
+          <CloudUpload sx={{ mr: 1, verticalAlign: 'middle' }} />
+          Send Files
+        </Typography>
 
-      <motion.div
-        onDrop={handleDrop}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        animate={{
-          borderColor: isDragOver ? '#0061a4' : 'rgba(0,0,0,0.12)',
-        }}
-        style={{
-          border: '2px dashed',
-          borderRadius: 16,
-          padding: '32px',
-          textAlign: 'center',
-          cursor: 'pointer',
-          transition: 'all 0.2s',
-          backgroundColor: isDragOver ? 'rgba(0,97,164,0.05)' : 'transparent',
-        }}
-        onClick={() => inputRef.current?.click()}
-      >
-        <motion.div
-          animate={{ y: isDragOver ? -8 : 0 }}
-          transition={{ type: 'spring', stiffness: 300 }}
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            if (e.target.files) addFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+
+        <Box
+          onDrop={handleDrop}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onClick={() => inputRef.current?.click()}
+          sx={{
+            border: '2px dashed',
+            borderColor: isDragOver ? 'primary.main' : 'divider',
+            borderRadius: 2,
+            p: 4,
+            textAlign: 'center',
+            cursor: 'pointer',
+            bgcolor: isDragOver ? 'action.hover' : 'transparent',
+            transition: 'all 0.2s',
+            '&:hover': {
+              borderColor: 'primary.main',
+              bgcolor: 'action.hover',
+            },
+          }}
         >
-          <CloudUpload sx={{ fontSize: 48, color: 'primary.main', mb: 1 }} />
-        </motion.div>
-        <Typography variant="h6" gutterBottom>
-          Drop files here
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          or click to browse files
-        </Typography>
-        <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center' }}>
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={(e) => {
-              e.stopPropagation();
-              inputRef.current?.click();
-            }}
-          >
-            Select Files
-          </Button>
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<Folder />}
-            onClick={(e) => {
-              e.stopPropagation();
-              folderInputRef.current?.click();
-            }}
-          >
-            Select Folder
-          </Button>
+          <CloudUpload sx={{ fontSize: 48, color: 'text.secondary', mb: 1 }} />
+          <Typography variant="body1" color="text.secondary">
+            Drag & drop files here or click to browse
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Max file size: {formatFileSize(MAX_FILE_SIZE)}
+          </Typography>
         </Box>
-      </motion.div>
 
-      <AnimatePresence>
-        {selectedFiles.length > 0 && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-          >
-            <Box sx={{ mt: 2 }}>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
-                <Typography variant="subtitle2">
-                  {selectedFiles.length} file{selectedFiles.length !== 1 ? 's' : ''} selected
-                </Typography>
-                <Chip label={formatSize(totalSize)} size="small" />
-              </Box>
-              <List dense sx={{ maxHeight: 200, overflow: 'auto' }}>
-                {selectedFiles.map((sf) => (
-                  <ListItem
-                    key={sf.id}
-                    secondaryAction={
-                      <IconButton edge="end" size="small" onClick={() => removeFile(sf.id)}>
-                        <Close fontSize="small" />
-                      </IconButton>
-                    }
-                  >
-                    <ListItemIcon sx={{ minWidth: 36 }}>
-                      <FileIcon mimeType={sf.file.type} size={28} />
-                    </ListItemIcon>
-                    <ListItemText
-                      primary={sf.file.name}
-                      secondary={formatSize(sf.file.size)}
-                      primaryTypographyProps={{ noWrap: true, variant: 'body2' }}
-                      secondaryTypographyProps={{ variant: 'caption' }}
-                    />
-                  </ListItem>
-                ))}
-              </List>
-              <Button
-                variant="contained"
-                fullWidth
-                sx={{ mt: 2 }}
-                onClick={() => {
-                  onFilesSelected(selectedFiles.map((sf) => sf.file));
-                  setSelectedFiles([]);
-                }}
-              >
-                Send {selectedFiles.length} file{selectedFiles.length !== 1 ? 's' : ''}
-              </Button>
-            </Box>
-          </motion.div>
+        {files.length > 0 && (
+          <Box sx={{ mt: 2 }}>
+            <List dense>
+              {files.map((file, index) => (
+                <ListItem key={index}>
+                  <ListItemIcon>
+                    <FileIcon mimeType={file.type} size={32} />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={file.name}
+                    secondary={formatFileSize(file.size)}
+                  />
+                  <ListItemSecondaryAction>
+                    <IconButton size="small" onClick={() => removeFile(index)}>
+                      <Close fontSize="small" />
+                    </IconButton>
+                  </ListItemSecondaryAction>
+                </ListItem>
+              ))}
+            </List>
+
+            <Button
+              variant="contained"
+              fullWidth
+              startIcon={<Send />}
+              onClick={handleSendFiles}
+              disabled={sending || peers.length === 0}
+              sx={{ mt: 2 }}
+            >
+              {sending ? 'Sending...' : `Send ${files.length} file${files.length !== 1 ? 's' : ''}`}
+            </Button>
+
+            {peers.length === 0 && (
+              <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block', textAlign: 'center' }}>
+                No peers connected. Share the room link with others.
+              </Typography>
+            )}
+          </Box>
         )}
-      </AnimatePresence>
+      </GlassCard>
+
+      <GlassCard>
+        <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 2 }}>
+          Share Text
+        </Typography>
+        <Box sx={{ display: 'flex', gap: 1, mb: 2 }}>
+          <Tooltip title="Paste from clipboard">
+            <IconButton onClick={handlePaste} size="small">
+              <ContentPaste />
+            </IconButton>
+          </Tooltip>
+        </Box>
+        <Box
+          component="textarea"
+          value={textShare}
+          onChange={(e) => setTextShare(e.target.value)}
+          placeholder="Type or paste text to share..."
+          rows={4}
+          sx={{
+            width: '100%',
+            p: 1.5,
+            borderRadius: 1,
+            border: 1,
+            borderColor: 'divider',
+            bgcolor: 'background.paper',
+            color: 'text.primary',
+            fontFamily: 'monospace',
+            fontSize: '0.875rem',
+            resize: 'vertical',
+            outline: 'none',
+            '&:focus': { borderColor: 'primary.main' },
+          }}
+        />
+        <Button
+          variant="contained"
+          fullWidth
+          startIcon={<Send />}
+          onClick={handleSendText}
+          disabled={!textShare.trim() || peers.length === 0}
+          sx={{ mt: 2 }}
+        >
+          Share Text
+        </Button>
+      </GlassCard>
     </Box>
   );
 }

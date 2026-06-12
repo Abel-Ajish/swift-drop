@@ -1,11 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '@/store/useAppStore';
 import { socketClient } from '@/lib/socket';
 import { detectDevice, generateId, getDeviceName } from '@/lib/utils';
 import { MAX_ROOM_USERS } from '@/lib/constants';
-import { Peer, Room, SignalMessage } from '@/types';
+import type { Peer, Room, ChatMessage } from '@/types';
 
 export function useRoom() {
   const currentRoom = useAppStore((s) => s.currentRoom);
@@ -15,70 +15,196 @@ export function useRoom() {
   const addPeer = useAppStore((s) => s.addPeer);
   const removePeer = useAppStore((s) => s.removePeer);
   const addMessage = useAppStore((s) => s.addMessage);
+  const username = useAppStore((s) => s.username);
+  const [isConnected, setIsConnected] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const connectedRef = useRef(false);
 
   useEffect(() => {
     if (connectedRef.current) return;
     connectedRef.current = true;
-    socketClient.connect();
 
-    socketClient.on<Peer>('peer-joined', (peer) => {
-      addPeer(peer);
-      const currentRoom = useAppStore.getState().currentRoom;
-      if (currentRoom) {
+    const socket = socketClient.connect();
+
+    socket.on('connect', () => {
+      setIsConnected(true);
+    });
+
+    socket.on('disconnect', () => {
+      setIsConnected(false);
+    });
+
+    const unsubRoomCreated = socketClient.on<{ roomId: string }>('room-created', (data) => {
+      console.log('[SwiftDrop] Room created on server:', data.roomId);
+    });
+
+    const unsubRoomJoined = socketClient.on<{ roomId: string }>('room-joined', (data) => {
+      console.log('[SwiftDrop] Joined room on server:', data.roomId);
+    });
+
+    const unsubRoomState = socketClient.on<{ roomId: string; users: Array<{ id: string; username: string }> }>('room-state', (data) => {
+      console.log('[SwiftDrop] Room state received:', data);
+      const mySocketId = socketClient.getSocketId();
+      const device = detectDevice();
+
+      const peerList: Peer[] = data.users.map((u) => ({
+        id: u.id,
+        roomId: data.roomId,
+        deviceInfo: {
+          id: u.id,
+          name: u.username || 'Unknown',
+          type: device.type,
+          os: device.os,
+          browser: device.browser,
+          icon: device.icon,
+        },
+        joinedAt: Date.now(),
+        isOwner: u.id === mySocketId,
+        isConnected: true,
+      }));
+
+      setPeers(peerList);
+    });
+
+    const unsubUserJoined = socketClient.on<{ userId: string; username: string }>('user-joined', (data) => {
+      console.log('[SwiftDrop] User joined:', data);
+      const mySocketId = socketClient.getSocketId();
+      if (data.userId === mySocketId) return;
+
+      const device = detectDevice();
+      const newPeer: Peer = {
+        id: data.userId,
+        roomId: useAppStore.getState().currentRoom?.id || '',
+        deviceInfo: {
+          id: data.userId,
+          name: data.username || 'Unknown',
+          type: device.type,
+          os: device.os,
+          browser: device.browser,
+          icon: device.icon,
+        },
+        joinedAt: Date.now(),
+        isOwner: false,
+        isConnected: true,
+      };
+
+      addPeer(newPeer);
+
+      const room = useAppStore.getState().currentRoom;
+      if (room) {
         addMessage({
           id: generateId(),
-          roomId: currentRoom.id,
+          roomId: room.id,
           senderId: 'system',
           senderName: 'System',
-          content: `${peer.deviceInfo.name || 'A peer'} joined the room`,
+          content: `${data.username || 'A peer'} joined the room`,
           type: 'system',
           timestamp: Date.now(),
         });
       }
     });
 
-    socketClient.on<{ peerId: string }>('peer-left', (data) => {
-      removePeer(data.peerId);
-      const currentRoom = useAppStore.getState().currentRoom;
-      const peer = useAppStore.getState().peers.find((p) => p.id === data.peerId);
-      if (currentRoom) {
+    const unsubUserLeft = socketClient.on<{ userId: string; username: string }>('user-left', (data) => {
+      console.log('[SwiftDrop] User left:', data);
+      removePeer(data.userId);
+
+      const room = useAppStore.getState().currentRoom;
+      if (room) {
         addMessage({
           id: generateId(),
-          roomId: currentRoom.id,
+          roomId: room.id,
           senderId: 'system',
           senderName: 'System',
-          content: `${peer?.deviceInfo.name || 'A peer'} left the room`,
+          content: `${data.username || 'A peer'} left the room`,
           type: 'system',
           timestamp: Date.now(),
         });
       }
     });
 
-    socketClient.on<{ roomId: string }>('room-closed', (data) => {
+    const unsubRoomClosed = socketClient.on<{ roomId: string; reason: string }>('room-closed', (data) => {
+      console.log('[SwiftDrop] Room closed:', data);
       if (useAppStore.getState().currentRoom?.id === data.roomId) {
         useAppStore.getState().reset();
       }
     });
 
+    const unsubServerError = socketClient.on<{ message: string }>('server-error', (data) => {
+      console.error('[SwiftDrop] Server error:', data.message);
+      setError(data.message);
+    });
+
+    const unsubChat = socketClient.on<{ fromId: string; username: string; message: string; timestamp: number }>('chat-message', (data) => {
+      const room = useAppStore.getState().currentRoom;
+      if (room) {
+        const msg: ChatMessage = {
+          id: generateId(),
+          roomId: room.id,
+          senderId: data.fromId,
+          senderName: data.username,
+          content: data.message,
+          type: 'text',
+          timestamp: data.timestamp,
+        };
+        addMessage(msg);
+      }
+    });
+
+    const unsubOffer = socketClient.on<{ fromId: string; offer: RTCSessionDescriptionInit }>('offer', (data) => {
+      window.dispatchEvent(new CustomEvent('webrtc:offer', { detail: data }));
+    });
+
+    const unsubAnswer = socketClient.on<{ fromId: string; answer: RTCSessionDescriptionInit }>('answer', (data) => {
+      window.dispatchEvent(new CustomEvent('webrtc:answer', { detail: data }));
+    });
+
+    const unsubIce = socketClient.on<{ fromId: string; candidate: RTCIceCandidateInit }>('ice-candidate', (data) => {
+      window.dispatchEvent(new CustomEvent('webrtc:ice-candidate', { detail: data }));
+    });
+
+    const unsubWhiteboard = socketClient.on<{ fromId: string; data: unknown }>('whiteboard-sync', (data) => {
+      window.dispatchEvent(new CustomEvent('whiteboard:sync', { detail: data }));
+    });
+
+    const unsubNotes = socketClient.on<{ fromId: string; notes: string }>('notes-sync', (data) => {
+      window.dispatchEvent(new CustomEvent('notes:sync', { detail: data }));
+    });
+
     return () => {
+      unsubRoomCreated();
+      unsubRoomJoined();
+      unsubRoomState();
+      unsubUserJoined();
+      unsubUserLeft();
+      unsubRoomClosed();
+      unsubServerError();
+      unsubChat();
+      unsubOffer();
+      unsubAnswer();
+      unsubIce();
+      unsubWhiteboard();
+      unsubNotes();
       socketClient.disconnect();
       connectedRef.current = false;
     };
-  }, [addPeer, removePeer, addMessage]);
+  }, [addPeer, removePeer, addMessage, setPeers]);
 
   const createRoom = useCallback(
-    async (name: string, maxUsers: number = MAX_ROOM_USERS): Promise<Room> => {
-      const device = detectDevice();
+    async (roomName: string, maxUsers: number = MAX_ROOM_USERS): Promise<Room> => {
+      const myUsername = useAppStore.getState().username || 'Anonymous';
       const roomId = generateId();
-      const peerId = generateId();
+
+      socketClient.createRoom(roomId, myUsername);
+
+      const peerId = socketClient.getSocketId() || generateId();
+      const device = detectDevice();
 
       const peer: Peer = {
         id: peerId,
         roomId,
         deviceInfo: {
           id: peerId,
-          name: getDeviceName(),
+          name: myUsername,
           type: device.type,
           os: device.os,
           browser: device.browser,
@@ -91,7 +217,7 @@ export function useRoom() {
 
       const room: Room = {
         id: roomId,
-        name,
+        name: roomName,
         createdAt: Date.now(),
         ownerId: peerId,
         users: [peer],
@@ -105,7 +231,6 @@ export function useRoom() {
         },
       };
 
-      socketClient.joinRoom(roomId, peer);
       setCurrentRoom(room);
       setPeers([peer]);
 
@@ -116,15 +241,18 @@ export function useRoom() {
 
   const joinRoom = useCallback(
     async (roomId: string): Promise<Room> => {
+      const myUsername = useAppStore.getState().username || 'Anonymous';
+      socketClient.joinRoom(roomId, myUsername);
+
+      const peerId = socketClient.getSocketId() || generateId();
       const device = detectDevice();
-      const peerId = generateId();
 
       const peer: Peer = {
         id: peerId,
         roomId,
         deviceInfo: {
           id: peerId,
-          name: getDeviceName(),
+          name: myUsername,
           type: device.type,
           os: device.os,
           browser: device.browser,
@@ -135,7 +263,6 @@ export function useRoom() {
         isConnected: true,
       };
 
-      socketClient.joinRoom(roomId, peer);
       addPeer(peer);
 
       const room: Room = {
@@ -164,22 +291,20 @@ export function useRoom() {
     const room = useAppStore.getState().currentRoom;
     if (room) {
       socketClient.leaveRoom(room.id);
-      useAppStore.getState().reset();
+      setCurrentRoom(null);
+      setPeers([]);
     }
-  }, []);
-
-  const sendSignal = useCallback((signal: unknown) => {
-    socketClient.sendSignal(signal);
-  }, []);
+  }, [setCurrentRoom, setPeers]);
 
   return {
     currentRoom,
     peers,
-    isConnected: socketClient.isConnected(),
+    username,
+    isConnected,
+    error,
     createRoom,
     joinRoom,
     leaveRoom,
-    sendSignal,
   };
 }
 

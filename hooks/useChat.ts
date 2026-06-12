@@ -82,7 +82,7 @@ export function useChat() {
       };
 
       addMessage(message);
-      socketClient.sendChat(room.id, message);
+      socketClient.sendChatMessage(room.id, content, room.users.find((u) => u.isOwner)?.deviceInfo.name || 'You');
       saveChatMessage(message);
       return true;
     },

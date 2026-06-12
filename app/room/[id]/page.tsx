@@ -7,6 +7,7 @@ import { motion } from 'framer-motion';
 import { Login } from '@mui/icons-material';
 import RoomView from '@/components/room/RoomView';
 import { useAppStore } from '@/store/useAppStore';
+import { useRoom } from '@/hooks/useRoom';
 import { generateId } from '@/lib/utils';
 import { MAX_ROOM_USERS } from '@/lib/constants';
 import type { Room } from '@/types';
@@ -20,43 +21,46 @@ export default function RoomPage() {
   const [error, setError] = useState('');
   const currentRoom = useAppStore((s) => s.currentRoom);
   const setCurrentRoom = useAppStore((s) => s.setCurrentRoom);
+  const storeUsername = useAppStore((s) => s.username);
+  const setStoreUsername = useAppStore((s) => s.setUsername);
+
+  const { joinRoom, leaveRoom, peers, isConnected } = useRoom();
 
   useEffect(() => {
-    if (currentRoom?.id === roomId) {
-      setJoined(true);
+    if (storeUsername && !joined) {
+      setUsername(storeUsername);
     }
-  }, [currentRoom, roomId]);
+  }, [storeUsername, joined]);
 
-  const handleJoin = () => {
+  useEffect(() => {
+    return () => {
+      if (joined) {
+        leaveRoom();
+      }
+    };
+  }, [joined, leaveRoom]);
+
+  const handleJoin = async () => {
     const name = username.trim();
     if (!name) {
       setError('Please enter your name');
       return;
     }
-    const peerId = generateId();
-    const room: Room = {
-      id: roomId,
-      name: `Room ${roomId}`,
-      createdAt: Date.now(),
-      ownerId: '',
-      users: [],
-      maxUsers: MAX_ROOM_USERS,
-      mode: 'p2p',
-      settings: {
-        allowChat: true,
-        allowWhiteboard: true,
-        allowNotes: true,
-        autoAcceptTransfers: false,
-      },
-    };
-    setCurrentRoom(room);
-    setJoined(true);
+
+    setStoreUsername(name);
+
+    try {
+      await joinRoom(roomId);
+      setJoined(true);
+    } catch (err) {
+      setError('Failed to join room');
+    }
   };
 
   if (joined && currentRoom) {
     return (
-      <Container maxWidth="xl">
-        <RoomView roomId={roomId} />
+      <Container maxWidth="xl" sx={{ px: { xs: 1, sm: 2, md: 3 } }}>
+        <RoomView roomId={roomId} onLeave={() => { leaveRoom(); setJoined(false); }} />
       </Container>
     );
   }
@@ -79,8 +83,11 @@ export default function RoomPage() {
           <Typography variant="h5" fontWeight={700} gutterBottom>
             Join Room
           </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 4 }}>
-            Room ID: <strong>{roomId}</strong>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Room ID: <strong style={{ fontFamily: 'monospace' }}>{roomId}</strong>
+          </Typography>
+          <Typography variant="caption" color={isConnected ? 'success.main' : 'error.main'} sx={{ mb: 4 }}>
+            {isConnected ? 'Connected to server' : 'Connecting to server...'}
           </Typography>
 
           <Box
@@ -91,23 +98,6 @@ export default function RoomPage() {
             }}
             sx={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 2 }}
           >
-            <Box
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1,
-                p: 1.5,
-                borderRadius: 2,
-                bgcolor: 'action.hover',
-                fontFamily: 'monospace',
-                fontSize: '1.2rem',
-                letterSpacing: '0.1em',
-                justifyContent: 'center',
-              }}
-            >
-              {roomId}
-            </Box>
-
             <TextField
               fullWidth
               placeholder="Your display name"
@@ -119,6 +109,7 @@ export default function RoomPage() {
               inputProps={{ maxLength: 32 }}
               error={!!error}
               helperText={error}
+              autoFocus
             />
 
             <Button

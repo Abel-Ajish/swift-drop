@@ -99,7 +99,9 @@ export function useFileTransfer() {
       await saveTransfer(transfer);
       setTransfers((prev) => [...prev, transfer]);
 
-      socketClient.sendTransferRequest(room.id, transfer.id, fileInfos, totalSize);
+      for (const peer of useAppStore.getState().peers) {
+        socketClient.sendTransferStart(peer.id, transfer.id, fileInfos[0]?.name || 'files', totalSize, fileInfos[0]?.chunks || 1);
+      }
 
       return transfer;
     },
@@ -118,7 +120,7 @@ export function useFileTransfer() {
     setTransfers((prev) => prev.map((t) => (t.id === transferId ? updated : t)));
     setActiveTransferIds((prev) => new Set(prev).add(transferId));
 
-    socketClient.sendTransferAccept(room.id, transferId);
+    socketClient.sendTransferResume(transfer.senderId, transferId);
   }, []);
 
   const startSendingChunks = useCallback(
@@ -203,7 +205,7 @@ export function useFileTransfer() {
         return next;
       });
 
-      socketClient.sendTransferComplete(room.id, transferId, []);
+      socketClient.sendTransferCancel(peerId, transferId);
       await deleteChunksByTransfer(transferId);
     },
     []
