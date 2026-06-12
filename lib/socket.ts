@@ -117,6 +117,14 @@ class SocketClient {
       this.emitToListeners('transfer-cancel', data);
     });
 
+    this.socket.on('file-data', (data: unknown) => {
+      this.emitToListeners('file-data', data);
+    });
+
+    this.socket.on('file-complete', (data: unknown) => {
+      this.emitToListeners('file-complete', data);
+    });
+
     this.socket.on('devices-discovered', (data: unknown) => {
       this.emitToListeners('devices-discovered', data);
     });

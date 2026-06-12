@@ -271,7 +271,6 @@ io.on('connection', (socket) => {
   });
 
   socket.on('file-data', ({ targetId, fileId, chunkIndex, data, totalChunks, fileName, fileSize, fileType }) => {
-    if (!getRateLimiter(socket.id)) return;
     if (!validateUserId(targetId)) return;
     if (typeof fileId !== 'string') return;
     const targetSocket = io.sockets.sockets.get(targetId);
@@ -281,7 +280,6 @@ io.on('connection', (socket) => {
   });
 
   socket.on('file-complete', ({ targetId, fileId, fileName, fileSize, fileType, totalChunks }) => {
-    if (!getRateLimiter(socket.id)) return;
     if (!validateUserId(targetId)) return;
     if (typeof fileId !== 'string') return;
     const targetSocket = io.sockets.sockets.get(targetId);
