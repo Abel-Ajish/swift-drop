@@ -18,7 +18,7 @@
     "@emotion/styled": "^11.14.0",
     "@mui/icons-material": "^7.0.0",
     "@mui/material": "^7.0.0",
-    "concurrently": "^9.1.0",
+    "concurrently": "^9.2.3",
     "cors": "^2.8.5",
     "express": "^4.21.0",
     "framer-motion": "^11.11.0",
